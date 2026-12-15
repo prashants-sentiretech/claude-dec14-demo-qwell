@@ -36,8 +36,22 @@ export async function overview(el) {
     ...B.filter((b) => b.verdict === "needs_person").map((b) => `<b>${esc(b.name)}</b>’s question goes to ${esc(ROLE[b.next_action?.owner_role] || "the director")}.`),
     ...B.filter((b) => b.verdict === "suppressed").map((b) => `<b>${esc(b.name)}</b> is suppressed.`),
   ].join(" ");
+  const J = d.journeys;
+  const plain = (v) => esc(v || "").replace(/\b(CEO|CRO|CMO|CFO|CTO)\b/g, (m) => ROLE[m] || m).replace(/\d{4}-\d{2}-\d{2}/g, (x) => day(x, { weekday: true }));
+  const journey = (j, title, kind, foot) => `<section class="card journey">
+      <div class="card-head"><div><h2>${esc(title)}</h2></div><div class="actions">${chip(kind, "outline")}</div></div>
+      <div class="j-steps">${j.steps.map((s, i) => `<div class="j-step ${s.ok ? "ok" : ""}">
+        <span class="j-n">${s.ok ? icon("check", 13) : i + 1}</span>
+        <button class="j-body" data-rec="${esc(j.id)}" ${s.tab ? `data-tab="${esc(s.tab)}"` : ""}><span class="j-label">${esc(s.label)}</span><span class="j-val">${plain(s.value)}</span></button>
+        ${s.export ? `<a class="btn sm ghost" href="${esc(s.export)}" download title="Download CSV">${icon("download", 13)}</a>` : ""}</div>`).join("")}</div>
+      <div class="row j-foot">${foot}</div></section>`;
   el.innerHTML = `
   <div class="stack">
+    ${J ? `<div class="grid cols-2 journeys">
+      ${journey(J.alex, "Alex Reyes", "Existing donor", `<button class="btn sm primary" data-rec="D-ALEX">Open Alex</button><button class="btn sm" data-act="ask-alex">${icon("message", 13)}Ask Claude about Alex</button>`)}
+      ${journey(J.fern, "Fern Theater", "New business partner", `${J.fern.can_start ? `<button class="btn sm primary" data-act="j-seq">${icon("send", 13)}Start 3-step outreach</button>` : `<button class="btn sm primary" data-rec="B0079">Open Fern Theater</button>`}
+        ${J.fern.can_simulate ? `<span class="note">Play their answer:</span><button class="btn sm" data-sim="reply">Reply</button><button class="btn sm" data-sim="opt_out">Opt-out</button><button class="btn sm" data-sim="terms">Asks for terms</button>` : ""}`)}
+    </div>` : ""}
     ${B.length || DONE.length ? `<section class="card brief">
       <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>
       <p class="brief-lead">${B.length ? lead : "You’re all caught up. Every note from this week has been handled."}</p>
@@ -99,6 +113,21 @@ export async function overview(el) {
   el.querySelectorAll(".bar-col").forEach((c, i) => { c.tabIndex = 0; c.addEventListener("click", () => showWeek(i)); c.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), showWeek(i))); });
   showWeek(peak);
   el.querySelector('[data-act="more"]')?.addEventListener("click", () => { followAll = !followAll; overview(el); });
+  el.querySelector('[data-act="ask-alex"]')?.addEventListener("click", async () => {
+    const { openVoice } = await import("./voice.js");
+    openVoice({ context: "Alex Reyes, the $25 monthly donor: gifts, receipts, capacity, contact permissions and their 2026 summary.", label: "Alex Reyes" });
+  });
+  el.querySelector('[data-act="j-seq"]')?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    await api("/relationships/B0079/sequence", { method: "POST" });
+    toast("Step 1 drafted for your approval. Steps 2 and 3 are scheduled and stop if they reply, opt out or ask for terms.");
+    bump(); openRecord("B0079");
+  }));
+  el.querySelectorAll(".journey [data-sim]").forEach((b) => b.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const out = await api("/relationships/B0079/simulate", { method: "POST", body: { kind: b.dataset.sim } });
+    toast({ ready: "Fern Theater replied. Claude marked them ready for a personal reply.", suppressed: "Fern Theater opted out. Outreach stopped and they’re on the do-not-contact list.",
+      needs_person: "Fern Theater asked about terms. Sent to Clayton Gibson with their question attached." }[out.verdict] || "Their note is in.");
+    bump();
+  })));
 }
 
 // ---------- Relationships ----------

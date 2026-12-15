@@ -166,7 +166,10 @@ def plan():
     """One next action per relationship, soonest first."""
     t = today()
     out = []
-    decided = {f["entity_id"] for f in all_("SELECT entity_id FROM messages WHERE origin = 'follow_up' AND ts <= ?", now_ms())}
+    # A follow-up someone set overrides the agent's suggestion, except a sequence step that stopped because they answered.
+    decided = {f["entity_id"] for f in all_("""SELECT entity_id FROM messages f WHERE origin = 'follow_up' AND ts <= ?
+        AND NOT (kind = 'sequence' AND EXISTS (SELECT 1 FROM messages m WHERE m.entity_id = f.entity_id AND m.direction = 'in' AND m.ts >= f.ts AND m.ts <= ?))""",
+        now_ms(), now_ms())}
     for p in all_("SELECT p.*, r.display_name FROM prospects p JOIN relationships r ON r.id = p.business_id WHERE p.next_action_json != 'null'"):
         if p["business_id"] in decided:
             continue
@@ -186,7 +189,7 @@ def plan():
                     "owner_role": i["owner_role"], "due": t if due < t else due, "source": i["message_id"], "draft": i.get("draft")})
     for f in all_("SELECT * FROM messages WHERE origin = 'follow_up' AND ts <= ?", now_ms()):
         rel = get("SELECT * FROM relationships WHERE id = ?", f["entity_id"])
-        if f["kind"] == "sequence" and (get("SELECT 1 FROM messages WHERE entity_id = ? AND direction = 'in' AND ts > ? AND ts <= ?", f["entity_id"], f["ts"], now_ms())
+        if f["kind"] == "sequence" and (get("SELECT 1 FROM messages WHERE entity_id = ? AND direction = 'in' AND ts >= ? AND ts <= ?", f["entity_id"], f["ts"], now_ms())
                                         or get("SELECT 1 FROM dnc WHERE entity_id = ?", f["entity_id"])):
             continue  # they replied or opted out: the sequence stops
         out.append({"entity_id": f["entity_id"], "name": name_of(rel) if rel else f["entity_id"], "kind": rel["kind"] if rel else "",

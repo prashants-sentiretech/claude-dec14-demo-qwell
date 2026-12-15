@@ -2,7 +2,7 @@
 import { api, esc, icon, toast, app, bump, go, openRecord, closeRecord, dateTime, initials, loadIcons } from "./lib.js";
 import { metricPopover, metricOf, skeleton } from "./ui.js";
 import { openVoice } from "./voice.js";
-import { renderDrawer } from "./drawer.js";
+import { renderDrawer, openOnTab } from "./drawer.js";
 import { toggleChat } from "./chat.js";
 import * as P from "./pages.js";
 
@@ -129,7 +129,7 @@ document.addEventListener("click", (e) => {
   const nav = e.target.closest("[data-go]");
   if (nav) { e.preventDefault(); go(nav.dataset.go); return; }
   const rec = e.target.closest("[data-rec]");
-  if (rec && rec.dataset.rec && !e.target.closest("#chat-root, .talk")) { e.preventDefault(); openRecord(rec.dataset.rec); }
+  if (rec && rec.dataset.rec && !e.target.closest("#chat-root, .talk")) { e.preventDefault(); if (rec.dataset.tab) openOnTab(rec.dataset.tab); openRecord(rec.dataset.rec); }
   if (document.body.classList.contains("nav-open") && (e.target.closest(".nav a") || !e.target.closest(".sidebar, #menu-btn"))) document.body.classList.remove("nav-open");
 });
 document.getElementById("menu-btn").addEventListener("click", () => document.body.classList.toggle("nav-open"));

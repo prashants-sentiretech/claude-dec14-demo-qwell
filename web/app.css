@@ -613,3 +613,17 @@ mark { background: var(--accent-soft); color: var(--ink); border-radius: 4px; pa
 .t-body { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
 .brief-row.done { opacity: 0.72; }
 .brief-row.done .brief-quote mark { background: transparent; font-weight: 600; }
+.sim { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--track); border-radius: 14px; display: flex; flex-direction: column; gap: 8px; }
+/* ---------- Home: the two journeys ---------- */
+.journeys { align-items: stretch; }
+.journey { display: flex; flex-direction: column; }
+.j-steps { display: flex; flex-direction: column; gap: 2px; }
+.j-step { display: flex; align-items: center; gap: 10px; }
+.j-n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--quiet); color: var(--ink-3); }
+.j-step.ok .j-n { background: var(--ok); color: #fff; }
+.j-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; background: none; border: 0; padding: 7px 8px; border-radius: 10px; cursor: pointer; font: inherit; color: inherit; }
+.j-body:hover { background: var(--quiet); }
+.j-label { font-size: 13px; font-weight: 700; }
+.j-val { font-size: 13px; color: var(--ink-3); }
+.j-foot { margin-top: auto; padding-top: 12px; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 900px) { .journeys { grid-template-columns: 1fr; } }

@@ -71,7 +71,7 @@ def reset(b, q, p):
 
 @route("GET", "/api/overview")
 def overview(b, q, p):
-    return {**Q.overview(), "brief": Q.brief(), "needs": Q.handoffs()[:8], "followups": plan(), "crisis_resources": CRISIS_RESOURCES}
+    return {**Q.overview(), "brief": Q.brief(), "needs": Q.handoffs()[:8], "followups": plan(), "crisis_resources": CRISIS_RESOURCES, "journeys": Q.journeys()}
 
 
 @route("GET", "/api/search")
@@ -381,6 +381,28 @@ def sequence(b, q, p):
             "CRO", f"Outreach step {n} of 3: follow up if no reply", _enc("Part of an outreach sequence. Stops when they reply, opt out or ask for terms."),
             business_days(t, days), clock.now_ms())
     return _draft(d["id"])
+
+
+# Practice responses to an outreach sequence, written as the fictional business. They arrive as notes,
+# and the qualification agent reads them exactly as it reads the pack's own notes.
+SIMULATED = {
+    "reply": ("reply", "Thanks for reaching out! We'd love to hear more. Could you send a short overview of how a partnership would work by Friday?"),
+    "opt_out": ("opt_out", "Please stop contacting us. We're not interested right now."),
+    "terms": ("request_for_terms", "Before we go further: what are your sponsorship terms, and is there pricing for an exclusive sponsor spot?"),
+}
+
+
+@route("POST", "/api/relationships/:id/simulate")
+def simulate(b, q, p):
+    from .agents.qualify import qualify_one
+    from .db import encrypt as _enc, next_id
+    if b.get("kind") not in SIMULATED:
+        raise HttpError(400, "Pick a reply, an opt-out or a request for terms.")
+    kind, text = SIMULATED[b["kind"]]
+    run("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?, 'prospect_note', ?)", next_id("SIM"), p["id"], clock.now(), kind, "in", "email",
+        None, None, _enc(text), None, clock.now_ms())
+    out = qualify_one(p["id"], use_llm=True)
+    return {"verdict": out["verdict"], "next_action": out["next_action"]}
 
 
 @route("GET", "/api/usage")

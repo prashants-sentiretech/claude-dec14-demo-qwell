@@ -18,7 +18,9 @@ const tidy = (s) => (s || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n")
 const preview = (s) => tidy(tidy(s).replace(/^(hi|hello|hey|dear)\b[^\n]{0,40}\n+/i, ""));
 
 let current = null;
-let tab = "summary";
+let tab = "summary", nextTab = null;
+// Lets a link open a record straight on one tab (the home page's journey steps).
+export const openOnTab = (t) => { nextTab = t; };
 
 export async function renderDrawer(id) {
   const root = document.getElementById("drawer-root");
@@ -31,7 +33,7 @@ export async function renderDrawer(id) {
   }
   const fresh = current !== id;
   current = id;
-  if (fresh) tab = "summary";
+  if (fresh || nextTab) { tab = nextTab || "summary"; nextTab = null; }
   if (fresh || !root.querySelector(".drawer")) {
     root.innerHTML = `<div class="scrim"></div><aside class="drawer" data-state="open" aria-label="Record"><div class="drawer-body">${skeleton(300)}</div></aside>`;
     root.querySelector(".scrim").addEventListener("click", closeRecord);
@@ -78,8 +80,11 @@ function view(r) {
         <div class="note">${esc(ROLE[na.owner_role] || na.owner_role)} · due ${esc(day(na.due, { weekday: true }))}</div>`
         : `<div class="hero-title muted">Nothing due</div>`}
       ${why ? `<div class="quote" style="margin-top:10px">${why.quote ? `“${marked(why.quote, why.highlight)}”` : esc(why.text)}</div>` : ""}
+      ${r.kind === "business" && r.prospect?.verdict === "qualified" && !r.dnc && r.drafts.some((x) => x.reason === "intro") ? `<div class="sim">
+        <span class="note">Outreach is running. Practice: play their answer as a public note</span>
+        <div class="row" style="gap:6px"><button class="btn sm" data-sim="reply">They reply</button><button class="btn sm" data-sim="opt_out">They opt out</button><button class="btn sm" data-sim="terms">They ask for terms</button></div></div>` : ""}
       <div class="row" style="margin-top:14px">
-        ${r.prospect?.verdict === "qualified" && !r.dnc ? `<button class="btn sm primary" data-act="sequence">${icon("send", 14)}Start a 3-step outreach</button>` : ""}
+        ${r.prospect?.verdict === "qualified" && !r.dnc && !r.drafts.some((x) => x.reason === "intro") ? `<button class="btn sm primary" data-act="sequence">${icon("send", 14)}Start a 3-step outreach</button>` : ""}
         ${r.dnc ? (r.dnc.source && r.dnc.source !== "do_not_contact.csv" && !r.drafts.some((x) => x.reason === "optout_confirm" && x.status !== "rejected")
           ? `<button class="btn sm primary" data-draft="optout_confirm">${icon("pen", 14)}Draft opt-out confirmation</button><span class="note">The only message allowed now.</span>`
           : `<span class="note">No messages can go to them.</span>`) : decide || r.prospect?.verdict === "qualified" ? "" : `<button class="btn sm primary" data-draft="${PRIMARY[r.kind]}">${icon("pen", 14)}Draft ${esc((DRAFT_KINDS[r.kind] || []).find(([k]) => k === PRIMARY[r.kind])?.[1].toLowerCase() || "message")}</button>`}
@@ -146,6 +151,13 @@ function bind(el, r) {
   el.querySelector('[data-act="talk"]').addEventListener("click", () => openVoice({ context: `Record ${r.id}: ${r.name} (${r.kind})`, label: r.name }));
   const prepBox = el.querySelector("[data-prep]");
   if (prepBox) loadPrep(prepBox, r);
+  el.querySelectorAll("[data-sim]").forEach((btn) => btn.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    const out = await api(`/relationships/${r.id}/simulate`, { method: "POST", body: { kind: btn.dataset.sim } });
+    toast({ ready: "They replied. Claude marked them ready for a personal reply.", suppressed: "They opted out. Outreach stopped and they’re on the do-not-contact list.",
+      needs_person: "They asked about terms. Sent to Clayton Gibson with their question attached." }[out.verdict] || "Their note is in. Claude re-checked the record.");
+    bump();
+    await renderDrawer(r.id);
+  })));
   el.querySelector('[data-act="sequence"]')?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     const d = await api(`/relationships/${r.id}/sequence`, { method: "POST" });
     toast("Step 1 drafted for your approval. Steps 2 and 3 are scheduled and stop if they reply, opt out or ask for terms.");

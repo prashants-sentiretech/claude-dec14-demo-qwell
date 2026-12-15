@@ -305,7 +305,8 @@ def chat(message, history=(), context=None):
         if not any(b["type"] == "draft" and b["draft"]["id"] == did for b in blocks):
             d = get("SELECT * FROM drafts WHERE id = ?", did)
             if d:
-                blocks.append({"type": "draft", "draft": draft_out(d)})
+                at = next((i for i, b in enumerate(blocks) if b["type"] in ("plan", "links")), len(blocks))
+                blocks.insert(at, {"type": "draft", "draft": draft_out(d)})  # the draft sits above the plan
     # After Claude did a step, always end with the record's updated plan.
     for ent in dict.fromkeys(u[4:] for u in used if u.startswith("ACT:")):
         if Q.plan_for(ent) and not any(b["type"] == "plan" and b["plan"]["id"] == ent for b in blocks):

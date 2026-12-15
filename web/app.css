@@ -630,3 +630,6 @@ mark { background: var(--accent-soft); color: var(--ink); border-radius: 4px; pa
 .journey .lookup { margin-bottom: 8px; }
 .j-step > .btn, .j-step > a.btn, .j-step > span.row { flex: none; }
 .j-log { display: flex; align-items: center; gap: 8px; margin: 0 0 6px 40px; flex-wrap: wrap; }
+.block.plan { border: 1px solid var(--track); border-radius: 16px; padding: 12px 14px; background: var(--surface); }
+.block.plan h4 { margin: 0 0 6px; }
+.block.plan .j-body { cursor: default; }

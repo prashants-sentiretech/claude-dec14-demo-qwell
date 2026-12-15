@@ -411,6 +411,31 @@ def journeys(donor_id=None, business_id=None):
         ORDER BY (SELECT COUNT(*) FROM relationships x WHERE x.merged_into = p.business_id) DESC, p.score DESC, p.business_id LIMIT 1""") or {}).get("business_id")
     if not donor_id or not business_id:
         return None
+    return {"donor": plan_for(donor_id), "partner": plan_for(business_id)}
+
+
+def message_step(drafts, kind, label, todo, act_label, done, held=None):
+    """A step a person does: draft, then approve. Done once approved (or held by the outbox, when that's the point)."""
+    d = next((x for x in drafts if x["reason"] == kind and x["status"] != "rejected"), None)
+    if not d:
+        return {"label": label, "ok": False, "value": todo, "act": {"draft": kind, "label": act_label}}
+    if d["status"] == "pending":
+        return {"label": label, "ok": False, "value": "Drafted · waiting for your approval", "act": {"go": "/approvals", "label": "Review"}}
+    if d["status"] == "blocked":
+        return {"label": label, "ok": True, "value": held or "Held by the outbox: they've opted out of this"}
+    return {"label": label, "ok": True, "value": done}
+
+
+
+def plan_for(rid):
+    """The plan of action for one donor or business: what's done, what a person does next."""
+    r = get("SELECT kind FROM relationships WHERE id = ?", rid)
+    if not r:
+        return None
+    return _partner_plan(rid) if r["kind"] == "business" else _donor_plan(rid)
+
+
+def _donor_plan(donor_id):
     a = record(donor_id)
     dup = [x for x in a["export_rows"] if x["status"] == "duplicate"]
     tax_year = str(int(today()[:4]) - 1) if today()[5:7] == "01" else today()[:4]
@@ -419,17 +444,6 @@ def journeys(donor_id=None, business_id=None):
     cap = a["capacity"] or {}
     nxt = a["next_action"]
     paused = day_label(perm["fundraising_appeals"].get("since")) if not perm["fundraising_appeals"]["allowed"] else None
-
-    def message_step(drafts, kind, label, todo, act_label, done, held=None):
-        """A step a person does: draft, then approve. Done once approved (or held by the outbox, when that's the point)."""
-        d = next((x for x in drafts if x["reason"] == kind and x["status"] != "rejected"), None)
-        if not d:
-            return {"label": label, "ok": False, "value": todo, "act": {"draft": kind, "label": act_label}}
-        if d["status"] == "pending":
-            return {"label": label, "ok": False, "value": "Drafted · waiting for your approval", "act": {"go": "/approvals", "label": "Review"}}
-        if d["status"] == "blocked":
-            return {"label": label, "ok": True, "value": held or "Held by the outbox: they've opted out of this"}
-        return {"label": label, "ok": True, "value": done}
 
     steps = [
         {"label": "Gifts recorded once", "ok": bool(a["gifts"]), "tab": "gifts",
@@ -451,8 +465,11 @@ def journeys(donor_id=None, business_id=None):
     summary = f"{len(gifts_year)} gifts · ${sum(g['amount'] for g in gifts_year):,.0f}" + (f" · later gifts count toward {int(tax_year) + 1}" if any(g["date"][:4] > tax_year for g in a["gifts"]) else "")
     steps.append({**message_step(a["drafts"], "giving_summary", f"{tax_year} giving summary", f"They asked · {summary}", "Draft summary", f"Sent for approval · {summary}"), "tab": "gifts"}
                  if asked else {"label": f"{tax_year} giving summary", "ok": True, "value": summary, "tab": "gifts"})
-    donor = {"id": donor_id, "name": a["name"], "steps": steps}
+    return {"id": donor_id, "name": a["name"], "kind": "donor", "steps": steps}
 
+
+
+def _partner_plan(business_id):
     f = record(business_id)
     pr = f["prospect"] or {}
     counts = [e for e in pr.get("evidence", []) if e["use"] == "counts"]
@@ -486,7 +503,7 @@ def journeys(donor_id=None, business_id=None):
                        "value": f"They asked for terms · decided: {h['decision']}" if h and h["status"] != "open" else "They asked for terms · sent to CEO",
                        **({} if h and h["status"] != "open" else {"act": {"open": True, "label": "Decide"}})})
     fsteps.append({"label": "Export the record", "ok": True, "value": "Stage, source, permissions and next action", "export": "/api/export/relationships.csv"})
-    return {"donor": donor, "partner": {"id": business_id, "name": f["name"], "steps": fsteps}}
+    return {"id": business_id, "name": f["name"], "kind": "business", "steps": fsteps}
 
 def day_label(d):
     from datetime import date as _d

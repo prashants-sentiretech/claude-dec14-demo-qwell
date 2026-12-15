@@ -370,40 +370,19 @@ def gifts_csv(b, q, p):
 
 @route("POST", "/api/relationships/:id/sequence")
 def sequence(b, q, p):
-    """A three-step outreach sequence for a qualified business: an intro draft now, two follow-ups later.
-    The follow-ups stop on their own when the business replies, opts out or asks for terms."""
-    from .agents.qualify import business_days
-    from .db import encrypt as _enc, next_id
-    d = draft(p["id"], "intro", {})
-    t = clock.today()
-    Q.log_activity(p["id"], "Outreach started", "Three steps. Each waits for approval, and the sequence stops if they reply or opt out.", "claude")
-    for n, days in ((2, 5), (3, 10)):
-        run("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?, 'follow_up', ?)", next_id("FUP"), p["id"], clock.now(), "sequence", "internal", "task",
-            "CRO", f"Outreach step {n} of 3: follow up if no reply", _enc("Part of an outreach sequence. Stops when they reply, opt out or ask for terms."),
-            business_days(t, days), clock.now_ms())
-    return _draft(d["id"])
+    from .agents.outreach import start_sequence
+    return _draft(start_sequence(p["id"])["id"])
 
 
-# Practice responses to an outreach sequence, written as the fictional business. They arrive as notes,
-# and the qualification agent reads them exactly as it reads the pack's own notes.
-SIMULATED = {
-    "reply": ("reply", "Thanks for reaching out! We'd love to hear more. Could you send a short overview of how a partnership would work by Friday?"),
-    "opt_out": ("opt_out", "Please stop contacting us. We're not interested right now."),
-    "terms": ("request_for_terms", "Before we go further: what are your sponsorship terms, and is there pricing for an exclusive sponsor spot?"),
-}
+@route("GET", "/api/relationships/:id/plan")
+def plan_of(b, q, p):
+    return Q.plan_for(p["id"]) or {}
 
 
 @route("POST", "/api/relationships/:id/simulate")
 def simulate(b, q, p):
-    from .agents.qualify import qualify_one
-    from .db import encrypt as _enc, next_id
-    if b.get("kind") not in SIMULATED:
-        raise HttpError(400, "Pick a reply, an opt-out or a request for terms.")
-    kind, text = SIMULATED[b["kind"]]
-    run("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?, 'prospect_note', ?)", next_id("SIM"), p["id"], clock.now(), kind, "in", "email",
-        None, None, _enc(text), None, clock.now_ms())
-    out = qualify_one(p["id"], use_llm=True)
-    return {"verdict": out["verdict"], "next_action": out["next_action"]}
+    from .agents.outreach import log_response
+    return log_response(p["id"], b.get("kind"))
 
 
 @route("GET", "/api/usage")

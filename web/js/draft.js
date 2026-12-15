@@ -62,7 +62,7 @@ export function mountDraft(el, draft, { compact = false, onChange } = {}) {
       if (dirty()) await api(`/drafts/${d.id}`, { method: "PATCH", body: { subject: subject.value, body: body.value } });
       const step = $('[data-f="step"]') ? { action: $('[data-f="step"]').value, owner_role: $('[data-dd="owner"]').dataset.value, due: $('[data-f="due"]').value } : null;
       const nd = await api(`/drafts/${d.id}/approve`, { method: "POST", body: { confirm_numbers: Boolean($('[data-f="confirm"]')?.checked), next_step: step } });
-      update(nd, nd.status === "suppressed" ? "The outbox suppressed it. Nothing was sent." : step ? `Approved. Next step set for ${ROLE[step.owner_role] || step.owner_role}, by ${step.due}.` : "Approved. Recorded in the outbox; nothing is delivered.");
+      update(nd, nd.status === "suppressed" ? "The outbox suppressed it. Nothing was sent." : step ? `Approved. Next step set for ${ROLE[step.owner_role] || step.owner_role}, by ${day(step.due, { weekday: true })}.` : "Approved. Recorded in the outbox; nothing is delivered.");
     }));
   };
   render();

@@ -241,6 +241,7 @@ export function openVoice({ context: startContext = null, label = null } = {}) {
     if (a === "speak") { speakAloud = !speakAloud; b.setAttribute("aria-pressed", speakAloud); if (!speakAloud) { speechSynthesis.cancel(); player?.pause(); } }
     if (a === "hands") { handsFree = !handsFree; b.setAttribute("aria-pressed", handsFree); }
   });
+  root.addEventListener("ask", (e) => ask(e.detail));
   $(".talk-type").addEventListener("submit", (e) => { e.preventDefault(); const i = $(".talk-type input"); if (i.value.trim()) { ask(i.value.trim()); i.value = ""; } });
   if (app.state?.voice?.service === "elevenlabs") $(".talk-privacy").textContent = "Voice is handled by ElevenLabs. Everything here is made up for practice.";
   else if (!SR) $(".talk-privacy").textContent = "Voice isn't available in this browser. Use the keyboard button to type.";

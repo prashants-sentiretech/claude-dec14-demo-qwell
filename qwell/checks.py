@@ -129,7 +129,7 @@ def numbers_in(text=""):
 
 def number_check(text, facts):
     allowed = set(numbers_in(json.dumps(facts)))
-    found = numbers_in(text)
+    found = numbers_in(re.sub(r"(?m)^\s*\d+[.)]\s", "", text))  # "1." starting a list item isn't a claim
     unmatched = [n for n in found if n not in allowed]
     return {"ok": not unmatched, "found": found, "unmatched": unmatched}
 

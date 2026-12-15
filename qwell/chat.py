@@ -38,8 +38,14 @@ TOOLS = [
                            "follow_up_date": {"type": "string"}, "follow_up_action": {"type": "string"}}, ["entity_id", "text", "kind"])},
     {"name": "gift_stats", "description": "Gift totals grouped by month, campaign, method or donor_stage, optionally between two dates (YYYY-MM-DD). Returns count, total and average per group.",
      "input_schema": _obj({"group_by": {"type": "string", "enum": ["month", "campaign", "method", "donor_stage"]}, "from": {"type": "string"}, "to": {"type": "string"}}, ["group_by"])},
-    {"name": "draft_message", "description": "Ask the content agent to draft a message. It goes to Approvals; nothing is sent.",
-     "input_schema": _obj({"entity_id": {"type": "string"}, "kind": {"type": "string", "enum": ["prospect_reply", "gift_thanks", "giving_summary", "program_update", "direct_reply"]},
+    {"name": "get_plan", "description": "The plan of action for one donor or business: each step, whether it's done, and what a person does next. Show it with a plan block.",
+     "input_schema": _obj({"entity_id": {"type": "string"}}, ["entity_id"])},
+    {"name": "start_outreach", "description": "Start the three-step outreach sequence for a qualified business. Step 1 is drafted for the user to approve here; steps 2 and 3 are scheduled and stop when they answer.",
+     "input_schema": _obj({"entity_id": {"type": "string"}}, ["entity_id"])},
+    {"name": "record_response", "description": "Record the response a business sent to outreach: reply, opt_out or terms. Claude then re-checks the record.",
+     "input_schema": _obj({"entity_id": {"type": "string"}, "kind": {"type": "string", "enum": ["reply", "opt_out", "terms"]}}, ["entity_id", "kind"])},
+    {"name": "draft_message", "description": "Ask the content agent to draft a message. The user approves it right here; nothing is sent.",
+     "input_schema": _obj({"entity_id": {"type": "string"}, "kind": {"type": "string", "enum": ["prospect_reply", "gift_thanks", "giving_summary", "program_update", "direct_reply", "appeal", "optout_confirm"]},
                            "instructions": {"type": "string"}}, ["entity_id", "kind"])},
 ]
 
@@ -48,8 +54,8 @@ Answer from tool results only. Never guess a number, name, date or term.
 Tone: constructive and forward-looking. Lead with what is ready or going well, then the next step and who owns it. Frame a gap as the next step ("The year-end appeal opened Dec 10; the first gifts are next"), never as a failure. Never say you can't, couldn't, failed, errored or have no data; if the tools don't cover something, say what you can show instead and show it. Keep every number exactly as the data has it.
 People decide: you can prepare drafts (they go to Approvals) but never claim something was sent.
 "Alex" means Alex Reyes (record D-ALEX), the monthly donor in this demo, unless the user names someone else; look them up with get_record directly. Never say a record, gift or receipt id out loud or in text. An honored opt-out or pause is good news: say it plainly first ("The appeal won't reach Alex; they paused appeals on Dec 8").
-When the question is about one record, say its next action, who owns it and when it's due in the text, in plain words; don't answer with a one-row table.
-Only call draft_message when the user asks you to draft or write a message; otherwise describe the next step.
+When the question is about one donor or business, call get_plan and show the plan block with one or two sentences on the next step and who owns it; don't answer with a one-row table.
+Only call draft_message, start_outreach or record_response when the user asks you to do that step. Nothing is sent: the user approves drafts in the conversation.
 Duplicate listings are merged into one record: get_record's merged_from lists the names merged into it.
 Never profile anyone by identity, politics or wealth. Capacity is evidence only.
 Owners in the data are role codes. Always say the person's name instead: CEO = Clayton Gibson, CRO = Maya Torres, CMO = Jordan Lee, CFO = Priya Shah, CTO = Sam Rivera. Never say a title or role code.
@@ -61,7 +67,8 @@ Block types:
 - {"type":"table","result_id":"R1","title":"...","columns":["field", ...]}  rows come from that result; pick up to 6 useful field names.
 - {"type":"cards","result_id":"R2","title":"..."}  for a few records.
 - {"type":"metrics","result_id":"R3"}  for impact KPIs.
-- {"type":"draft","draft_id":"DRAFT-0001"}  after draft_message.
+- {"type":"draft","draft_id":"DRAFT-0001"}  after draft_message or start_outreach; the user approves it in the conversation.
+- {"type":"plan","result_id":"R4"}  after get_plan: the record's plan of action. When asked about one donor or business, show its plan. After doing a step, call get_plan again and show the updated plan under the draft.
 - {"type":"links","items":[{"label":"...","href":"/relationships?r=D0285"}]}  app paths: /relationships?r=<id>, /prospects, /campaigns, /events, /impact, /approvals, /giving.
 Lead with the answer. Prefer a table to listing rows in text. Keep text under 80 words.
 When the user tells you something about a person, business, sponsor or meeting, save it with add_note on the right record, then say in one line what you saved and where.
@@ -77,6 +84,12 @@ def _exec_tool(name, inp):
     _SEQ[0] += 1
     rid = f"R{_SEQ[0]}"
     model = None
+    if name == "get_plan":
+        model = Q.plan_for(inp["entity_id"])
+        if not model:
+            raise ValueError("No such record")
+        _STORE[rid] = {"rows": model, "tool": name}
+        return rid, model
     if name == "search_relationships":
         rows = Q.relationships(kind=inp.get("kind"), q=inp.get("q"), stage=inp.get("stage"), limit=min(inp.get("limit") or 25, 50))
     elif name == "get_record":
@@ -117,15 +130,23 @@ def _exec_tool(name, inp):
 
 
 def _parse_blocks(text):
-    m = re.search(r"\{[\s\S]*\}\s*$", text or "")
-    if m:
+    """Claude's answer as blocks. Never show raw JSON: tolerate fences and stray text around it."""
+    text = text or ""
+    start = text.find('{"blocks"')
+    if start < 0:
+        start = text.find("{")
+    if start >= 0:
         try:
-            j = json.loads(m.group(0))
-            if isinstance(j.get("blocks"), list):
+            j, _ = json.JSONDecoder().raw_decode(text[start:])
+            if isinstance(j, dict) and isinstance(j.get("blocks"), list):
                 return j["blocks"]
         except ValueError:
             pass
-    return [{"type": "text", "markdown": text}]
+        # Broken JSON: keep only the sentences Claude wrote.
+        said = [json.loads(f'"{m}"') for m in re.findall(r'"markdown"\s*:\s*"((?:[^"\\]|\\.)*)"', text)]
+        if said:
+            return [{"type": "text", "markdown": "\n\n".join(said)}]
+    return [{"type": "text", "markdown": re.sub(r"```\w*", "", text).strip()}]
 
 
 def _resolve(blocks, used):
@@ -138,6 +159,10 @@ def _resolve(blocks, used):
         if t in ("table", "cards", "metrics"):
             s = _STORE.get(b.get("result_id"))
             out.append({**b, "tool": s["tool"], "rows": s["rows"]} if s else {"type": "text", "markdown": "_That result isn't available._"})
+        elif t == "plan":
+            s = _STORE.get(b.get("result_id"))
+            if s and s["tool"] == "get_plan":
+                out.append({"type": "plan", "plan": s["rows"]})
         elif t == "draft":
             d = get("SELECT * FROM drafts WHERE id = ?", b.get("draft_id"))
             if d:
@@ -162,8 +187,18 @@ def draft_out(d):
 def _run_tool(name, inp, used):
     """Run one tool for the model; returns the JSON string it reads."""
     try:
+        if name in ("start_outreach", "record_response", "draft_message"):
+            used.append(f"ACT:{inp.get('entity_id')}")  # show the updated plan after a step is done
+        if name in ("start_outreach", "record_response"):
+            from .agents.outreach import log_response, start_sequence
+            if name == "start_outreach":
+                d = start_sequence(inp["entity_id"])
+                used.append(f"DRAFT:{d['id']}")
+                return json.dumps({"draft_id": d["id"], "status": d["status"], "note": "Step 1 drafted for approval; steps 2 and 3 scheduled."}), False
+            return json.dumps(log_response(inp["entity_id"], inp["kind"]), default=str), False
         if name == "draft_message":
             d = draft(inp["entity_id"], inp["kind"], {"instructions": inp.get("instructions")})
+            used.append(f"DRAFT:{d['id']}")
             return json.dumps({"draft_id": d["id"], "status": d["status"],
                                "checks": [{"check": c["label"], "ok": c["ok"], "detail": c.get("detail")} for c in d["checks"]["checks"]]}), False
         rid, data = _exec_tool(name, inp or {})
@@ -265,6 +300,16 @@ def chat(message, history=(), context=None):
     env["usage"] = usage
     env["outputs"] = {"blocks": [b["type"] for b in blocks], "tools": [_STORE.get(r, {}).get("tool") for r in used]}
     finish(env)
+    # A draft Claude wrote always appears, so the user can approve it right here.
+    for did in dict.fromkeys(u[6:] for u in used if u.startswith("DRAFT:")):
+        if not any(b["type"] == "draft" and b["draft"]["id"] == did for b in blocks):
+            d = get("SELECT * FROM drafts WHERE id = ?", did)
+            if d:
+                blocks.append({"type": "draft", "draft": draft_out(d)})
+    # After Claude did a step, always end with the record's updated plan.
+    for ent in dict.fromkeys(u[4:] for u in used if u.startswith("ACT:")):
+        if Q.plan_for(ent) and not any(b["type"] == "plan" and b["plan"]["id"] == ent for b in blocks):
+            blocks.append({"type": "plan", "plan": Q.plan_for(ent)})
     for b in blocks:  # names, never titles: drop a role code the model added after a name
         if b["type"] == "text" and b.get("markdown"):
             b["markdown"] = re.sub(r"\s*\((CEO|CRO|CMO|CFO|CTO)\)", "", b["markdown"])

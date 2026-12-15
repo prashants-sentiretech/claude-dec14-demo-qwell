@@ -1,6 +1,6 @@
 // Assistant panel. Answers arrive as blocks (text, table, cards, metrics, draft, links, crisis) and
 // render by shape. Data blocks come from tool results, never from numbers the model typed.
-import { api, esc, icon, usd, num, pct, day, go, openRecord, toast, bump, VERDICT, ROLE } from "./lib.js";
+import { api, app, esc, icon, usd, num, pct, day, go, openRecord, toast, bump, VERDICT, ROLE } from "./lib.js";
 import { table, chip, metricValue } from "./ui.js";
 import { mountDraft } from "./draft.js";
 import { openVoice } from "./voice.js";
@@ -39,6 +39,7 @@ export function toggleChat(force, opts = {}) {
   root.querySelector('[data-act="close"]').addEventListener("click", () => toggleChat(false));
   root.querySelector('[data-act="voice"]').addEventListener("click", () => { const p = pending; toggleChat(false); openVoice(p || {}); });
   const body = root.querySelector("#chat-body");
+  body.addEventListener("ask", (e) => send(e.detail));
   if (!history.length) {
     body.innerHTML = `<div class="msg-bot"><div class="md">Ask about donors, sponsors, prospects, campaigns, events or impact, or tell me something to save on a record.</div>
       <div class="suggest">${SUGGEST.map((s) => `<button type="button">${esc(s)}</button>`).join("")}</div></div>`;
@@ -158,16 +159,47 @@ function block(b) {
       return `<div class="crisis"><b>${esc(b.markdown)}</b><ul>${b.resources.map((r) => `<li><b>${esc(r.name)}</b>: ${esc(r.how)}</li>`).join("")}</ul></div>`;
     case "draft":
       return `<div data-draft-slot="${esc(b.draft.id)}"></div>`;
+    case "plan": return planBlock(b.plan);
     default:
       return "";
   }
 }
 
 // Shared by the chat panel and the voice space.
+// A record's plan of action. Each open step's button asks Claude to do it, in the same conversation.
+const STEP_ASK = { "Start outreach": "Start the outreach for", "Draft reply": "Draft the reply to", "Confirm opt-out": "Draft the opt-out confirmation for",
+  "Draft follow-up": "Draft the personal follow-up for", "Draft update": "Draft a program update for", "Test the appeal": "Try the year-end appeal for",
+  "Draft appeal": "Draft the year-end appeal for", "Draft summary": "Draft the giving summary for" };
+function planBlock(p) {
+  if (!p) return "";
+  const plain = (v) => esc(v || "").replace(/\b(CEO|CRO|CMO|CFO|CTO)\b/g, (m) => ROLE[m] || m).replace(/\d{4}-\d{2}-\d{2}/g, (x) => day(x, { weekday: true }));
+  const todo = p.steps.filter((s) => !s.ok).length;
+  return `<div class="block plan" data-plan="${esc(p.id)}"><div class="row" style="justify-content:space-between"><h4>Plan for ${esc(p.name)}</h4>${todo ? chip(`${todo} to do`, "pink") : chip("All done", "ok")}</div>
+    <div class="j-steps">${p.steps.map((s, i) => `<div class="j-step ${s.ok ? "ok" : ""}"><span class="j-n">${s.ok ? icon("check", 13) : i + 1}</span>
+      <div class="j-body"><span class="j-label">${esc(s.label)}</span><span class="j-val">${plain(s.value)}</span></div>
+      ${s.act && STEP_ASK[s.act.label] ? `<button class="btn sm primary" data-ask="${esc(`${STEP_ASK[s.act.label]} ${p.name}`)}">${esc(s.act.label)}</button>`
+        : s.act?.open ? `<button class="btn sm primary" data-rec="${esc(p.id)}">${esc(s.act.label)}</button>`
+        : s.act?.go ? `<button class="btn sm" data-go="${esc(s.act.go)}">${esc(s.act.label)}</button>`
+        : s.export ? `<a class="btn sm ghost" href="${esc(s.export)}" download title="Download CSV">${icon("download", 13)}</a>` : ""}</div>
+      ${s.log ? `<div class="j-log"><span class="note">Their response</span>${[["reply", "Reply"], ["opt_out", "Opt-out"], ["terms", "Terms"]].map(([k, l]) =>
+        `<button class="btn sm" data-ask="${esc(`${p.name} ${k === "reply" ? "replied to our outreach" : k === "opt_out" ? "asked us to stop contacting them" : "asked about sponsorship terms"}. Record it.`)}">${l}</button>`).join("")}</div>` : ""}`).join("")}</div></div>`;
+}
+
+// Keep the newest plan for each record current after an approval anywhere in the app.
+app.listeners.add(async () => {
+  const latest = new Map();
+  document.querySelectorAll(".block.plan[data-plan]").forEach((el) => latest.set(el.dataset.plan, el));
+  for (const [id, el] of latest) {
+    try { const p = await api(`/relationships/${encodeURIComponent(id)}/plan`); if (p.steps) el.outerHTML = planBlock(p); } catch { /* keep what's shown */ }
+  }
+});
+
 export function renderBlocks(container, blocks, usage) {
   container.insertAdjacentHTML("beforeend", blocks.map(block).join(""));
   for (const b of blocks.filter((x) => x.type === "draft")) mountDraft(container.querySelector(`[data-draft-slot="${CSS.escape(b.draft.id)}"]`), b.draft, { compact: true });
   container.addEventListener("click", async (e) => {
+    const ask = e.target.closest("[data-ask]");
+    if (ask) { e.preventDefault(); ask.disabled = true; container.dispatchEvent(new CustomEvent("ask", { bubbles: true, detail: ask.dataset.ask })); return; }
     const undo = e.target.closest("[data-undo]");
     if (undo) {
       e.preventDefault();

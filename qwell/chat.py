@@ -265,6 +265,9 @@ def chat(message, history=(), context=None):
     env["usage"] = usage
     env["outputs"] = {"blocks": [b["type"] for b in blocks], "tools": [_STORE.get(r, {}).get("tool") for r in used]}
     finish(env)
+    for b in blocks:  # names, never titles: drop a role code the model added after a name
+        if b["type"] == "text" and b.get("markdown"):
+            b["markdown"] = re.sub(r"\s*\((CEO|CRO|CMO|CFO|CTO)\)", "", b["markdown"])
     speak = " ".join(re.sub(r"[*_`#>]", "", b.get("markdown") or "") for b in blocks if b["type"] == "text").strip()
     # Read aloud only the lead: the first two sentences, so voice stays short and cheap.
     speak = " ".join(re.split(r"(?<=[.!?])\s+", speak)[:2])[:280]

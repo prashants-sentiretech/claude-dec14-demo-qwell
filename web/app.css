@@ -627,3 +627,6 @@ mark { background: var(--accent-soft); color: var(--ink); border-radius: 4px; pa
 .j-val { font-size: 13px; color: var(--ink-3); }
 .j-foot { margin-top: auto; padding-top: 12px; gap: 8px; flex-wrap: wrap; align-items: center; }
 @media (max-width: 900px) { .journeys { grid-template-columns: 1fr; } }
+.journey .lookup { margin-bottom: 8px; }
+.j-step > .btn, .j-step > a.btn, .j-step > span.row { flex: none; }
+.j-log { display: flex; align-items: center; gap: 8px; margin: 0 0 6px 40px; flex-wrap: wrap; }

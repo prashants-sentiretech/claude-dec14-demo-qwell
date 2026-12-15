@@ -65,7 +65,7 @@ def record(rid):
         "contact": decrypt(r["name_enc"]) if r["kind"] == "sponsor" else None, "notes": decrypt(r["notes_enc"]),
         "stage": r["stage"], "source": r["source"], "owner_role": r["owner_role"], "tier": r["tier"], "annual_usd": r["annual_usd"],
         "renewal_date": r["renewal_date"], "org_type": r["org_type"], "city": r["city"], "neighborhood": r["neighborhood"], "website": r["website"],
-        "merged_into": r["merged_into"], "monthly_usd": r["recurring_monthly_usd"], "also_volunteers": bool(r["also_volunteers"]),
+        "merged_into": r["merged_into"], "merged_from": [x["display_name"] for x in all_("SELECT display_name FROM relationships WHERE merged_into = ?", rid)], "monthly_usd": r["recurring_monthly_usd"], "also_volunteers": bool(r["also_volunteers"]),
         "as_of": now(), "gifts": gifts, "year_totals": year_totals, "export_rows": export_rows, "messages": messages, "permissions": permissions,
         "dnc": on_do_not_contact(r["id"], r["email_idx"]), "capacity": capacity(rid) if r["kind"] == "donor" else None,
         "prospect": {"verdict": pr["verdict"], "fit": pr["score"], **json.loads(pr["reasons_json"]), "evidence": json.loads(pr["evidence_json"]),
@@ -400,49 +400,93 @@ def log_activity(entity_id, title, text="", kind="activity"):
 
 
 
-def journeys():
-    """The two journeys from the full brief, as of the scenario clock: Alex Reyes (donor) and Fern Theater (new business partner)."""
-    a = record("D-ALEX")
+def journeys(donor_id=None, business_id=None):
+    """Two follow-through views, as of the scenario clock: one donor and one new business partner.
+    Without a choice, it picks the donor with the most giving and preference signals so far, and the
+    qualified business with the most behind it (a merged duplicate, then fit)."""
+    donor_id = donor_id or (get("""SELECT entity_id FROM messages WHERE direction = 'in' AND ts <= ?
+        AND kind IN ('interest_in_more', 'pause_appeals', 'availability_change', 'tax_summary_request')
+        GROUP BY entity_id ORDER BY COUNT(DISTINCT kind) DESC, MAX(ts) DESC LIMIT 1""", now_ms()) or {}).get("entity_id")
+    business_id = business_id or (get("""SELECT p.business_id FROM prospects p WHERE p.verdict IN ('qualified', 'ready', 'needs_person')
+        ORDER BY (SELECT COUNT(*) FROM relationships x WHERE x.merged_into = p.business_id) DESC, p.score DESC, p.business_id LIMIT 1""") or {}).get("business_id")
+    if not donor_id or not business_id:
+        return None
+    a = record(donor_id)
     dup = [x for x in a["export_rows"] if x["status"] == "duplicate"]
-    year = today()[:4]
-    last_year = str(int(year) - 1) if today() < f"{year}-01-16" else year
-    gifts_year = [g for g in a["gifts"] if g["date"][:4] == "2026"]
+    tax_year = str(int(today()[:4]) - 1) if today()[5:7] == "01" else today()[:4]
+    gifts_year = [g for g in a["gifts"] if g["date"][:4] == tax_year]
     perm = {p["purpose"]: p for p in a["permissions"]}
     cap = a["capacity"] or {}
-    alex = {"id": "D-ALEX", "name": a["name"], "steps": [
-        {"key": "gift", "label": "Gifts recorded once", "ok": bool(a["gifts"]),
-         "value": f"{len(a['gifts'])} × $25 monthly" + (f" · {len(dup)} duplicate export line caught" if dup else ""), "tab": "gifts"},
-        {"key": "receipt", "label": "Receipts and year-end row", "ok": all(g.get("receipt_status") == "sent" for g in a["gifts"]),
-         "value": "Receipts sent · each gift traces to its export line", "tab": "gifts", "export": "/api/relationships/D-ALEX/gifts.csv"},
-        {"key": "capacity", "label": "Giving capacity", "ok": True, "value": (cap.get("summary") or "Past gifts only").split(". Not contactable")[0], "tab": "summary"},
-        {"key": "permissions", "label": "When outreach stops", "ok": True,
-         "value": ("Appeals paused " + day_label(perm["fundraising_appeals"].get("since")) if not perm["fundraising_appeals"]["allowed"] else "Appeals allowed")
-                  + (" · program updates continue" if perm["program_updates"]["allowed"] else ""), "tab": "summary"},
-        {"key": "next", "label": "Personal follow-up", "ok": bool(a["next_action"]),
-         "value": f"{a['next_action']['action']} · {a['next_action']['owner_role']} · {a['next_action']['due']}" if a["next_action"] else "Nothing due", "owner": (a["next_action"] or {}).get("owner_role"), "due": (a["next_action"] or {}).get("due"), "tab": "summary"},
-        {"key": "summary", "label": "2026 giving summary", "ok": True,
-         "value": f"{len(gifts_year)} gifts · ${sum(g['amount'] for g in gifts_year):,.0f}" + (" · Jan 3 gift counts toward 2027" if any(g["date"][:4] == "2027" for g in a["gifts"]) else ""), "tab": "gifts"},
-    ]}
-    f = record("B0079")
+    nxt = a["next_action"]
+    paused = day_label(perm["fundraising_appeals"].get("since")) if not perm["fundraising_appeals"]["allowed"] else None
+
+    def message_step(drafts, kind, label, todo, act_label, done, held=None):
+        """A step a person does: draft, then approve. Done once approved (or held by the outbox, when that's the point)."""
+        d = next((x for x in drafts if x["reason"] == kind and x["status"] != "rejected"), None)
+        if not d:
+            return {"label": label, "ok": False, "value": todo, "act": {"draft": kind, "label": act_label}}
+        if d["status"] == "pending":
+            return {"label": label, "ok": False, "value": "Drafted · waiting for your approval", "act": {"go": "/approvals", "label": "Review"}}
+        if d["status"] == "blocked":
+            return {"label": label, "ok": True, "value": held or "Held by the outbox: they've opted out of this"}
+        return {"label": label, "ok": True, "value": done}
+
+    steps = [
+        {"label": "Gifts recorded once", "ok": bool(a["gifts"]), "tab": "gifts",
+         "value": f"{len(a['gifts'])} × ${a['gifts'][0]['amount']:,.0f}" + (" monthly" if a.get("monthly_usd") else "") + (f" · {len(dup)} duplicate export line caught" if dup else "") if a["gifts"] else "No gifts yet"},
+        {"label": "Receipts and year-end row", "ok": all(g.get("receipt_status") == "sent" for g in a["gifts"]), "tab": "gifts",
+         "value": "Receipts sent · each gift traces to its export line", "export": f"/api/relationships/{donor_id}/gifts.csv"},
+        {"label": "Giving capacity", "ok": True, "tab": "summary", "value": (cap.get("summary") or "Past gifts only").split(". Not contactable")[0]},
+    ]
+    fu_kind = (nxt or {}).get("draft") or next((d["reason"] for d in a["drafts"] if d["reason"] in ("direct_reply", "gift_thanks") and d["status"] != "rejected"), "gift_thanks")
+    steps.append({**message_step(a["drafts"], fu_kind, "Personal follow-up",
+                                 f"{nxt['action']} · {nxt['owner_role']} · {nxt['due']}" if nxt else "Thank them personally", "Draft follow-up",
+                                 "Approved · recorded in the outbox" + (f" · next: {nxt['action']} · {nxt['owner_role']} · {nxt['due']}" if nxt else "")), "tab": "summary"})
+    if perm["program_updates"]["allowed"]:
+        steps.append(message_step(a["drafts"], "program_update", "Program update", "Updates are welcome: share the next one", "Draft update", "Approved · recorded in the outbox"))
+    steps.append(message_step(a["drafts"], "appeal", "Year-end appeal",
+                              f"Appeals paused {paused} · check the appeal is held" if paused else "Appeals allowed", "Test the appeal" if paused else "Draft appeal",
+                              "Approved · recorded in the outbox", held=f"Held: appeals paused {paused}. Nothing goes out." if paused else None))
+    asked = get("SELECT 1 FROM messages WHERE entity_id = ? AND kind = 'tax_summary_request' AND ts <= ?", donor_id, now_ms())
+    summary = f"{len(gifts_year)} gifts · ${sum(g['amount'] for g in gifts_year):,.0f}" + (f" · later gifts count toward {int(tax_year) + 1}" if any(g["date"][:4] > tax_year for g in a["gifts"]) else "")
+    steps.append({**message_step(a["drafts"], "giving_summary", f"{tax_year} giving summary", f"They asked · {summary}", "Draft summary", f"Sent for approval · {summary}"), "tab": "gifts"}
+                 if asked else {"label": f"{tax_year} giving summary", "ok": True, "value": summary, "tab": "gifts"})
+    donor = {"id": donor_id, "name": a["name"], "steps": steps}
+
+    f = record(business_id)
     pr = f["prospect"] or {}
     counts = [e for e in pr.get("evidence", []) if e["use"] == "counts"]
-    twin = get("SELECT display_name FROM relationships WHERE merged_into = ?", "B0079")
+    twin = get("SELECT display_name FROM relationships WHERE merged_into = ?", business_id)
     intro = next((d for d in f["drafts"] if d["reason"] == "intro"), None)
-    answered = get("""SELECT kind FROM messages WHERE entity_id = 'B0079' AND direction = 'in' AND origin = 'prospect_note' AND id LIKE 'SIM-%' AND ts <= ? ORDER BY ts DESC""", now_ms())
-    outcome = {"reply": "They replied: ready for a personal reply", "opt_out": "They opted out: outreach stopped",
-               "request_for_terms": "They asked for terms: sent to the director"}.get((answered or {}).get("kind"))
-    fern = {"id": "B0079", "name": f["name"], "verdict": pr.get("verdict"), "steps": [
-        {"key": "evidence", "label": "Public evidence", "ok": bool(counts),
-         "value": f"{len(counts)} of {len(pr.get('evidence', []))} sources count · " + (f"{counts[0]['decision_maker_role']} · " + ("contact form on their site" if counts[0]["contact_route"] == "contact form" else "their public email") if counts else "none"), "tab": "evidence"},
-        {"key": "dedupe", "label": "One business", "ok": bool(twin), "value": f"Merged “{twin['display_name']}” into this record" if twin else "No duplicate", "tab": "summary"},
-        {"key": "qualify", "label": "Qualified", "ok": pr.get("verdict") in ("qualified", "ready", "needs_person"), "value": f"Yes · fit {pr.get('fit', 0)} of 3" if pr.get("verdict") in ("qualified", "ready", "needs_person") else (pr.get("verdict") or "").replace("_", " ").capitalize(), "tab": "evidence"},
-        {"key": "outreach", "label": "Outreach sequence", "ok": bool(intro),
-         "value": ("Step 1 " + ("approved, steps 2–3 scheduled" if intro["status"] == "approved" else "waiting for approval")) if intro else "Not started", "tab": "summary"},
-        {"key": "response", "label": "Their response", "ok": bool(outcome), "value": outcome or ("Waiting" if intro else "—"), "tab": "activity"},
-        {"key": "export", "label": "Export the record", "ok": True, "value": "Stage, source, permissions and next action", "export": "/api/export/relationships.csv"},
-    ], "can_start": pr.get("verdict") == "qualified" and not intro and not f["dnc"], "can_simulate": bool(intro) and not outcome and not f["dnc"]}
-    return {"alex": alex, "fern": fern}
-
+    answered = get("""SELECT kind FROM messages WHERE entity_id = ? AND direction = 'in' AND origin = 'prospect_note' AND id LIKE 'SIM-%' AND ts <= ?
+                      ORDER BY ts DESC""", business_id, now_ms())
+    kind = (answered or {}).get("kind")
+    fsteps = [
+        {"label": "Public evidence", "ok": bool(counts), "tab": "evidence",
+         "value": f"{len(counts)} of {len(pr.get('evidence', []))} sources count · " + (f"{counts[0]['decision_maker_role']} · " + ("contact form on their site" if counts[0]["contact_route"] == "contact form" else "their public email") if counts else "none")},
+        {"label": "One business", "ok": True, "tab": "summary", "value": f"Merged “{twin['display_name']}” into this record" if twin else "No duplicate listing"},
+        {"label": "Qualified", "ok": pr.get("verdict") in ("qualified", "ready", "needs_person"), "tab": "evidence",
+         "value": f"Yes · fit {pr.get('fit', 0)} of 3" if pr.get("verdict") in ("qualified", "ready", "needs_person") else (pr.get("verdict") or "").replace("_", " ").capitalize()},
+    ]
+    if not intro:
+        fsteps.append({"label": "Outreach sequence", "ok": False, "value": "Three steps, each approved by a person", "act": {"sequence": True, "label": "Start outreach"}})
+    elif intro["status"] == "pending":
+        fsteps.append({"label": "Outreach sequence", "ok": False, "value": "Step 1 drafted · waiting for your approval", "act": {"go": "/approvals", "label": "Review"}})
+    else:
+        fsteps.append({"label": "Outreach sequence", "ok": True, "value": "Step 1 approved · steps 2–3 stop if they answer"})
+    if not kind:
+        fsteps.append({"label": "Their response", "ok": False, "value": "Waiting" if intro else "After outreach starts", "log": bool(intro) and not f["dnc"]})
+    elif kind == "reply":
+        fsteps.append({**message_step(f["drafts"], "prospect_reply", "Their response", "They replied · write a personal reply", "Draft reply", "They replied · reply approved"), "tab": "activity"})
+    elif kind == "opt_out":
+        fsteps.append({**message_step(f["drafts"], "optout_confirm", "Their response", "They opted out · outreach stopped", "Confirm opt-out", "They opted out · confirmation approved, nothing else goes out"), "tab": "activity"})
+    else:
+        h = get("SELECT status, decision FROM handoffs WHERE entity_id = ? AND reason = 'terms' ORDER BY created_at DESC", business_id)
+        fsteps.append({"label": "Their response", "tab": "summary", "ok": bool(h and h["status"] != "open"),
+                       "value": f"They asked for terms · decided: {h['decision']}" if h and h["status"] != "open" else "They asked for terms · sent to CEO",
+                       **({} if h and h["status"] != "open" else {"act": {"open": True, "label": "Decide"}})})
+    fsteps.append({"label": "Export the record", "ok": True, "value": "Stage, source, permissions and next action", "export": "/api/export/relationships.csv"})
+    return {"donor": donor, "partner": {"id": business_id, "name": f["name"], "steps": fsteps}}
 
 def day_label(d):
     from datetime import date as _d

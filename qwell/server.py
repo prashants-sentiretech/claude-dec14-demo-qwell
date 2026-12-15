@@ -71,7 +71,8 @@ def reset(b, q, p):
 
 @route("GET", "/api/overview")
 def overview(b, q, p):
-    return {**Q.overview(), "brief": Q.brief(), "needs": Q.handoffs()[:8], "followups": plan(), "crisis_resources": CRISIS_RESOURCES, "journeys": Q.journeys()}
+    return {**Q.overview(), "brief": Q.brief(), "needs": Q.handoffs()[:8], "followups": plan(), "crisis_resources": CRISIS_RESOURCES,
+            "journeys": Q.journeys(q.get("donor"), q.get("business"))}
 
 
 @route("GET", "/api/search")

@@ -3,6 +3,7 @@ import { api, esc, icon, usd, num, pct, day, dateTime, VERDICT, GOAL, ROLE, go, 
 import { card, chip, demo, kpi, table, empty, checkRow, progress, metricValue, seg, dropdown, lookup, marked, byClaude } from "./ui.js";
 import { funnel, bars, lines, pairBars } from "./charts.js";
 import { mountDraft } from "./draft.js";
+import { openOnTab, openAndDraft } from "./drawer.js";
 
 const recAttr = (r) => `data-rec="${esc(r.id || r.entity_id)}"`;
 const due = (d, today) => {
@@ -15,8 +16,9 @@ const person = (name, id) => `<div class="row" style="flex-wrap:nowrap"><span cl
 // ---------- Overview ----------
 // Most relevant first: what needs a decision, then what's due, then how things are going.
 let followAll = false;
+let jDonor = null, jBiz = null;
 export async function overview(el) {
-  const d = await api("/overview");
+  const d = await api(`/overview?${new URLSearchParams({ ...(jDonor ? { donor: jDonor } : {}), ...(jBiz ? { business: jBiz } : {}) })}`);
   const t = d.as_of.slice(0, 10);
   const k = d.kpis;
   const ye = d.year_end;
@@ -38,20 +40,26 @@ export async function overview(el) {
   ].join(" ");
   const J = d.journeys;
   const plain = (v) => esc(v || "").replace(/\b(CEO|CRO|CMO|CFO|CTO)\b/g, (m) => ROLE[m] || m).replace(/\d{4}-\d{2}-\d{2}/g, (x) => day(x, { weekday: true }));
-  const journey = (j, title, kind, foot) => `<section class="card journey">
-      <div class="card-head"><div><h2>${esc(title)}</h2></div><div class="actions">${chip(kind, "outline")}</div></div>
+  const stepAct = (j, s) => s.act ? (s.act.draft ? `<button class="btn sm primary" data-jdraft="${esc(s.act.draft)}" data-id="${esc(j.id)}">${esc(s.act.label)}</button>`
+      : s.act.go ? `<button class="btn sm" data-go="${esc(s.act.go)}">${esc(s.act.label)}</button>`
+      : s.act.sequence ? `<button class="btn sm primary" data-jseq="${esc(j.id)}">${esc(s.act.label)}</button>`
+      : `<button class="btn sm primary" data-rec="${esc(j.id)}" data-tab="summary">${esc(s.act.label)}</button>`)
+    : s.log ? `<span class="row" style="gap:4px"><button class="btn sm" data-sim="reply" data-id="${esc(j.id)}">Reply</button><button class="btn sm" data-sim="opt_out" data-id="${esc(j.id)}">Opt-out</button><button class="btn sm" data-sim="terms" data-id="${esc(j.id)}">Terms</button></span>`
+    : s.export ? `<a class="btn sm ghost" href="${esc(s.export)}" download title="Download CSV">${icon("download", 13)}</a>` : "";
+  const journey = (j, title, which) => {
+    const todo = j.steps.filter((s) => !s.ok).length;
+    return `<section class="card journey">
+      <div class="card-head"><div><h2>${esc(title)}</h2></div><div class="actions">${todo ? chip(`${todo} to do`, "pink") : chip("All done", "ok")}</div></div>
+      ${lookup(which, { value: j.id, label: j.name, kind: which === "jdonor" ? "donor" : "business", placeholder: which === "jdonor" ? "Find a donor" : "Find a business" })}
       <div class="j-steps">${j.steps.map((s, i) => `<div class="j-step ${s.ok ? "ok" : ""}">
         <span class="j-n">${s.ok ? icon("check", 13) : i + 1}</span>
         <button class="j-body" data-rec="${esc(j.id)}" ${s.tab ? `data-tab="${esc(s.tab)}"` : ""}><span class="j-label">${esc(s.label)}</span><span class="j-val">${plain(s.value)}</span></button>
-        ${s.export ? `<a class="btn sm ghost" href="${esc(s.export)}" download title="Download CSV">${icon("download", 13)}</a>` : ""}</div>`).join("")}</div>
-      <div class="row j-foot">${foot}</div></section>`;
+        ${s.log ? "" : stepAct(j, s)}</div>${s.log ? `<div class="j-log"><span class="note">Log their response</span>${stepAct(j, s)}</div>` : ""}`).join("")}</div></section>`;
+  };
+  const journeys = J ? `<div class="grid cols-2 journeys">${journey(J.donor, "Donor follow-through", "jdonor")}${journey(J.partner, "New partner", "jbiz")}</div>` : "";
   el.innerHTML = `
   <div class="stack">
-    ${J ? `<div class="grid cols-2 journeys">
-      ${journey(J.alex, "Alex Reyes", "Existing donor", `<button class="btn sm primary" data-rec="D-ALEX">Open Alex</button><button class="btn sm" data-act="ask-alex">${icon("message", 13)}Ask Claude about Alex</button>`)}
-      ${journey(J.fern, "Fern Theater", "New business partner", `${J.fern.can_start ? `<button class="btn sm primary" data-act="j-seq">${icon("send", 13)}Start 3-step outreach</button>` : `<button class="btn sm primary" data-rec="B0079">Open Fern Theater</button>`}
-        ${J.fern.can_simulate ? `<span class="note">Play their answer:</span><button class="btn sm" data-sim="reply">Reply</button><button class="btn sm" data-sim="opt_out">Opt-out</button><button class="btn sm" data-sim="terms">Asks for terms</button>` : ""}`)}
-    </div>` : ""}
+
     ${B.length || DONE.length ? `<section class="card brief">
       <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>
       <p class="brief-lead">${B.length ? lead : "You’re all caught up. Every note from this week has been handled."}</p>
@@ -72,6 +80,7 @@ export async function overview(el) {
     </section>` : `<section class="card brief">
       <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>
       <p class="brief-lead">You’re all caught up. Every note from this week has been handled.</p></section>`}
+    ${journeys}
     <div class="grid cols-4 kpis">
       ${kpi({ ic: "alert", label: "Needs your decision", value: num(k.needs_person), href: "/approvals" })}
       ${kpi({ ic: "inbox", label: "Drafts to approve", value: num(k.pending_drafts), href: "/approvals" })}
@@ -113,19 +122,18 @@ export async function overview(el) {
   el.querySelectorAll(".bar-col").forEach((c, i) => { c.tabIndex = 0; c.addEventListener("click", () => showWeek(i)); c.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), showWeek(i))); });
   showWeek(peak);
   el.querySelector('[data-act="more"]')?.addEventListener("click", () => { followAll = !followAll; overview(el); });
-  el.querySelector('[data-act="ask-alex"]')?.addEventListener("click", async () => {
-    const { openVoice } = await import("./voice.js");
-    openVoice({ context: "Alex Reyes, the $25 monthly donor: gifts, receipts, capacity, contact permissions and their 2026 summary.", label: "Alex Reyes" });
-  });
-  el.querySelector('[data-act="j-seq"]')?.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    await api("/relationships/B0079/sequence", { method: "POST" });
-    toast("Step 1 drafted for your approval. Steps 2 and 3 are scheduled and stop if they reply, opt out or ask for terms.");
-    bump(); openRecord("B0079");
-  }));
+  el.querySelector('[data-lookup="jdonor"]')?.addEventListener("pick", (e) => { jDonor = e.detail.value; overview(el); });
+  el.querySelector('[data-lookup="jbiz"]')?.addEventListener("pick", (e) => { jBiz = e.detail.value; overview(el); });
+  el.querySelectorAll("[data-jdraft]").forEach((b) => b.addEventListener("click", () => { openOnTab("summary"); openAndDraft(b.dataset.jdraft); openRecord(b.dataset.id); }));
+  el.querySelectorAll("[data-jseq]").forEach((b) => b.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    await api(`/relationships/${b.dataset.jseq}/sequence`, { method: "POST" });
+    toast("Step 1 drafted for your approval. Steps 2 and 3 are scheduled and stop if they answer.");
+    bump();
+  })));
   el.querySelectorAll(".journey [data-sim]").forEach((b) => b.addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
-    const out = await api("/relationships/B0079/simulate", { method: "POST", body: { kind: b.dataset.sim } });
-    toast({ ready: "Fern Theater replied. Claude marked them ready for a personal reply.", suppressed: "Fern Theater opted out. Outreach stopped and they’re on the do-not-contact list.",
-      needs_person: "Fern Theater asked about terms. Sent to Clayton Gibson with their question attached." }[out.verdict] || "Their note is in.");
+    const out = await api(`/relationships/${b.dataset.id}/simulate`, { method: "POST", body: { kind: b.dataset.sim } });
+    toast({ ready: "Response logged. Claude marked them ready for a personal reply.", suppressed: "Opt-out logged. Outreach stopped and they’re on the do-not-contact list.",
+      needs_person: "Response logged. Their question about terms went to Clayton Gibson." }[out.verdict] || "Response logged.");
     bump();
   })));
 }

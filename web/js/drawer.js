@@ -18,7 +18,9 @@ const tidy = (s) => (s || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n")
 const preview = (s) => tidy(tidy(s).replace(/^(hi|hello|hey|dear)\b[^\n]{0,40}\n+/i, ""));
 
 let current = null;
-let tab = "summary", nextTab = null;
+let tab = "summary", nextTab = null, nextDraft = null;
+// Opens a record and starts the given draft there (the home page's follow-through steps).
+export const openAndDraft = (kind) => { nextDraft = kind; };
 // Lets a link open a record straight on one tab (the home page's journey steps).
 export const openOnTab = (t) => { nextTab = t; };
 
@@ -165,14 +167,16 @@ function bind(el, r) {
     bump();
   }));
   el.querySelector('[data-act="note"]').addEventListener("click", () => { tab = "activity"; rerenderTab(el, r); el.querySelector('[data-form="note"] textarea')?.focus(); });
-  for (const b of el.querySelectorAll("[data-draft]")) {
-    b.addEventListener("click", () => withBusy(b, async () => {
-      const kind = b.dataset.draft;
-      const year = kind === "giving_summary" ? (r.as_of.startsWith("2027-01") ? "2026" : r.as_of.slice(0, 4)) : undefined;
-      const d = await api("/drafts", { method: "POST", body: { entity_id: r.id, kind, ctx: year ? { year } : {} } });
-      mountDraft(el.querySelector('[data-slot="draft"]'), d, { compact: true });
-    }));
-  }
+  const makeDraft = async (kind) => {
+    const year = kind === "giving_summary" ? (r.as_of.startsWith("2027-01") ? "2026" : r.as_of.slice(0, 4)) : undefined;
+    const slot = el.querySelector('[data-slot="draft"]');
+    slot.innerHTML = `<div class="t-thinking" role="status"><span class="dots"><i></i><i></i><i></i></span>Claude is writing the draft…</div>`;
+    const d = await api("/drafts", { method: "POST", body: { entity_id: r.id, kind, ctx: year ? { year } : {} } });
+    mountDraft(slot, d, { compact: true });
+    bump();
+  };
+  for (const b of el.querySelectorAll("[data-draft]")) b.addEventListener("click", () => withBusy(b, () => makeDraft(b.dataset.draft)));
+  if (nextDraft) { const k = nextDraft; nextDraft = null; makeDraft(k).catch((e) => toast(e.message, true)); }
   bindTab(el, r);
 }
 

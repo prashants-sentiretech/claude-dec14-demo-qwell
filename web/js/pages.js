@@ -25,7 +25,7 @@ export async function overview(el) {
     ...d.needs.map((h) => ({ rec: h.entity_id, title: h.name, what: h.label, who: ROLE[h.to_role] || h.to_role, quote: h.original?.text, tone: h.reason === "crisis" ? "bad" : "warn" })),
   ];
   const follow = followAll ? d.followups : d.followups.slice(0, 5);
-  const B = d.brief || [];
+  const B = (d.brief || []).filter((b) => !b.done), DONE = (d.brief || []).filter((b) => b.done);
   const tally = (v) => B.filter((b) => b.verdict === v).length;
   const STATE = { ready: ["Ready", "pink"], needs_person: ["To you", "warn"], suppressed: ["Suppressed", "bad"] };
   const then = (b) => b.verdict === "ready" ? `Next: ${esc(b.next_action?.action || "Reply")} · ${esc(ROLE[b.next_action?.owner_role] || "")} · by ${esc(day(b.next_action?.due, { weekday: true }))}`
@@ -38,15 +38,22 @@ export async function overview(el) {
   ].join(" ");
   el.innerHTML = `
   <div class="stack">
-    ${B.length ? `<section class="card brief">
+    ${B.length || DONE.length ? `<section class="card brief">
       <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>
-      <p class="brief-lead">${lead}</p>
+      <p class="brief-lead">${B.length ? lead : "You’re all caught up. Every note from this week has been handled."}</p>
       ${B.map((b) => `<div class="brief-row">
         ${chip(STATE[b.verdict][0], STATE[b.verdict][1])}
         <div class="grow"><div class="title">${esc(b.name)} <span class="note">· ${esc(day(b.at))}</span></div>
           <div class="brief-quote">“${marked(b.quote, b.highlight)}”</div>
           <div class="note">${then(b)}</div></div>
         <button class="btn sm ${b.verdict === "suppressed" ? "" : "primary"}" data-rec="${esc(b.id)}">Open</button>
+      </div>`).join("")}
+      ${DONE.map((b) => `<div class="brief-row done">
+        ${chip("Done", "ok")}
+        <div class="grow"><div class="title">${esc(b.name)} <span class="note">· ${esc(day(b.at))}</span></div>
+          <div class="brief-quote">“${marked(b.quote, b.highlight)}”</div>
+          <div class="note">${esc(b.done)}</div></div>
+        <button class="btn sm" data-rec="${esc(b.id)}">Open</button>
       </div>`).join("")}
     </section>` : `<section class="card brief">
       <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>

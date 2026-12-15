@@ -611,3 +611,5 @@ mark { background: var(--accent-soft); color: var(--ink); border-radius: 4px; pa
 .t-skel.short { width: 60%; }
 @media (prefers-reduced-motion: reduce) { .t-thinking .dots i, .t-skel { animation: none; } }
 .t-body { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+.brief-row.done { opacity: 0.72; }
+.brief-row.done .brief-quote mark { background: transparent; font-weight: 600; }

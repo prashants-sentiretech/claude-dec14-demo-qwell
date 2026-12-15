@@ -357,17 +357,22 @@ def brief(days=7):
         # Director's brief: requests for terms go to the director; other hand-offs stay in "Needs your decision".
         if p["verdict"] == "needs_person" and not main["rule"].endswith("terms"):
             continue
-        if p["verdict"] == "needs_person" and not get("SELECT 1 FROM handoffs WHERE source_ref = ? AND status = 'open'", main["evidence"][0]):
-            continue  # the director already decided
-        # Done once a person approved the reply (or the opt-out confirmation) after this note arrived.
-        if p["verdict"] in ("ready", "suppressed") and get("SELECT 1 FROM drafts WHERE entity_id = ? AND status = 'approved' AND decided_at >= ?",
-                                                            p["business_id"], note["at"]):
-            continue
+        # Handled items stay on the brief, marked done, so the morning's work is visible in one place.
+        done = None
+        if p["verdict"] == "needs_person":
+            h = get("SELECT status, decision FROM handoffs WHERE source_ref = ? ORDER BY created_at DESC", main["evidence"][0])
+            if h and h["status"] != "open":
+                done = f"Decision recorded: {h['decision']}." if h.get("decision") else "Decision recorded."
+        else:
+            d = get("SELECT subject FROM drafts WHERE entity_id = ? AND status = 'approved' AND decided_at >= ? ORDER BY decided_at DESC", p["business_id"], note["at"])
+            if d:
+                done = (f"Reply approved: “{d['subject']}”." if p["verdict"] == "ready"
+                        else "Opt-out confirmed. They won’t receive any more emails from QWELL.")
         nxt = json.loads(p["next_action_json"]) if p["next_action_json"] else None
         out.append({"id": p["business_id"], "name": p["display_name"], "verdict": p["verdict"], "at": note["at"], "quote": main["quote"],
-                    "highlight": main.get("highlight"), "rule": main["rule"], "next_action": nxt,
+                    "highlight": main.get("highlight"), "rule": main["rule"], "next_action": nxt, "done": done,
                     "note": "$500 is below every sponsor tier." if "below every sponsor tier" in main["text"] else None})
-    return sorted(out, key=lambda x: (order[x["verdict"]], x["at"]))
+    return sorted(out, key=lambda x: (bool(x["done"]), order[x["verdict"]], x["at"]))
 
 
 

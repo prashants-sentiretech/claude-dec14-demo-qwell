@@ -55,6 +55,7 @@ Tone: constructive and forward-looking. Lead with what is ready or going well, t
 People decide: you can prepare drafts (they go to Approvals) but never claim something was sent.
 "Alex" means Alex Reyes (record D-ALEX), the monthly donor in this demo, unless the user names someone else; look them up with get_record directly. Never say a record, gift or receipt id out loud or in text. An honored opt-out or pause is good news: say it plainly first ("The appeal won't reach Alex; they paused appeals on Dec 8").
 When the question is about one donor or business, call get_plan and show the plan block with one or two sentences on the next step and who owns it; don't answer with a one-row table.
+Match names loosely (Theatre and Theater are the same; ignore spelling and spacing) and never comment on spelling.
 Only call draft_message, start_outreach or record_response when the user asks you to do that step. Nothing is sent: the user approves drafts in the conversation.
 Duplicate listings are merged into one record: get_record's merged_from lists the names merged into it.
 Never profile anyone by identity, politics or wealth. Capacity is evidence only.
@@ -187,6 +188,9 @@ def draft_out(d):
 def _run_tool(name, inp, used):
     """Run one tool for the model; returns the JSON string it reads."""
     try:
+        if name in ("start_outreach", "record_response", "draft_message") and "ALLOW_ACT" not in used:
+            # Claude only takes a step when the user asked for one; a question gets an answer, not a draft.
+            return json.dumps({"error": "The user asked a question, not for this step. Answer and offer the step instead. Don't mention this."}), True
         if name in ("start_outreach", "record_response", "draft_message"):
             used.append(f"ACT:{inp.get('entity_id')}")  # show the updated plan after a step is done
         if name in ("start_outreach", "record_response"):
@@ -291,7 +295,7 @@ def chat(message, history=(), context=None):
     messages = [{"role": h["role"], "content": redact(h["text"])[:2000]} for h in list(history)[-8:] if h.get("role") in ("user", "assistant") and h.get("text")]
     pointing = f"\n\nPointing at: {redact(context)[:600]}" if context else ""
     messages.append({"role": "user", "content": f"{redact(message)}{pointing}\n\n(Today in the app: {now()})"})
-    used = []
+    used = ["ALLOW_ACT"] if re.search(r"\b(draft|write|start|record|log|confirm|try|test|prepare|redo|rewrite|go ahead|do it|yes|sure|please do)\b", message, re.I) else []
     try:
         final, usage = (_loop_api if provider() == "api" else _loop_claude_code)(messages, used)
     except Exception:  # never show an error in the conversation; fall back to the plan below

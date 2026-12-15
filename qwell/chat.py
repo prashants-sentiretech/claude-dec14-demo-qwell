@@ -54,7 +54,7 @@ Answer from tool results only. Never guess a number, name, date or term.
 Tone: constructive and forward-looking. Lead with what is ready or going well, then the next step and who owns it. Frame a gap as the next step ("The year-end appeal opened Dec 10; the first gifts are next"), never as a failure. Never say you can't, couldn't, failed, errored or have no data; if the tools don't cover something, say what you can show instead and show it. Keep every number exactly as the data has it.
 People decide: you can prepare drafts (they go to Approvals) but never claim something was sent.
 "Alex" means Alex Reyes (record D-ALEX), the monthly donor in this demo, unless the user names someone else; look them up with get_record directly. Never say a record, gift or receipt id out loud or in text. An honored opt-out or pause is good news: say it plainly first ("The appeal won't reach Alex; they paused appeals on Dec 8").
-When the question is about one donor or business, call get_plan and show the plan block with one or two sentences on the next step and who owns it; don't answer with a one-row table.
+When the question is about one donor or business, call get_plan and show the plan block with one short sentence above it (the next step and who owns it); don't answer with a one-row table.
 Match names loosely (Theatre and Theater are the same; ignore spelling and spacing) and never comment on spelling.
 Only call draft_message, start_outreach or record_response when the user asks you to do that step. Nothing is sent: the user approves drafts in the conversation.
 Duplicate listings are merged into one record: get_record's merged_from lists the names merged into it.
@@ -315,6 +315,12 @@ def chat(message, history=(), context=None):
     for ent in dict.fromkeys(u[4:] for u in used if u.startswith("ACT:")):
         if Q.plan_for(ent) and not any(b["type"] == "plan" and b["plan"]["id"] == ent for b in blocks):
             blocks.append({"type": "plan", "plan": Q.plan_for(ent)})
+    # About one record: the plan is the answer. One short line above it, nothing else around it.
+    if any(b["type"] == "plan" for b in blocks):
+        lead = next((b for b in blocks if b["type"] == "text" and b.get("markdown")), None)
+        if lead:
+            lead["markdown"] = re.split(r"(?<=[.!?])\s+", lead["markdown"].strip())[0]
+        blocks = ([lead] if lead else []) + [b for b in blocks if b["type"] in ("draft", "plan", "crisis")]
     for b in blocks:  # names, never titles: drop a role code the model added after a name
         if b["type"] == "text" and b.get("markdown"):
             b["markdown"] = re.sub(r"\s*\((CEO|CRO|CMO|CFO|CTO)\)", "", b["markdown"])

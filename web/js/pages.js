@@ -48,7 +48,9 @@ export async function overview(el) {
           <div class="note">${then(b)}</div></div>
         <button class="btn sm ${b.verdict === "suppressed" ? "" : "primary"}" data-rec="${esc(b.id)}">Open</button>
       </div>`).join("")}
-    </section>` : ""}
+    </section>` : `<section class="card brief">
+      <div class="card-head"><div><h2>Today’s brief</h2></div><div class="actions">${byClaude("Prepared by Claude from this week’s notes")}</div></div>
+      <p class="brief-lead">You’re all caught up. Every note from this week has been handled.</p></section>`}
     <div class="grid cols-4 kpis">
       ${kpi({ ic: "alert", label: "Needs your decision", value: num(k.needs_person), href: "/approvals" })}
       ${kpi({ ic: "inbox", label: "Drafts to approve", value: num(k.pending_drafts), href: "/approvals" })}

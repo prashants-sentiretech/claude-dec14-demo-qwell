@@ -359,6 +359,10 @@ def brief(days=7):
             continue
         if p["verdict"] == "needs_person" and not get("SELECT 1 FROM handoffs WHERE source_ref = ? AND status = 'open'", main["evidence"][0]):
             continue  # the director already decided
+        # Done once a person approved the reply (or the opt-out confirmation) after this note arrived.
+        if p["verdict"] in ("ready", "suppressed") and get("SELECT 1 FROM drafts WHERE entity_id = ? AND status = 'approved' AND decided_at >= ?",
+                                                            p["business_id"], note["at"]):
+            continue
         nxt = json.loads(p["next_action_json"]) if p["next_action_json"] else None
         out.append({"id": p["business_id"], "name": p["display_name"], "verdict": p["verdict"], "at": note["at"], "quote": main["quote"],
                     "highlight": main.get("highlight"), "rule": main["rule"], "next_action": nxt,

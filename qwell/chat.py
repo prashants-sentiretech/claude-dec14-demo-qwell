@@ -160,6 +160,8 @@ def _resolve(blocks, used):
         if t in ("table", "cards", "metrics"):
             s = _STORE.get(b.get("result_id"))
             out.append({**b, "tool": s["tool"], "rows": s["rows"]} if s else {"type": "text", "markdown": "_That result isn't available._"})
+        elif t == "plan" and b.get("plan"):
+            out.append(b)
         elif t == "plan":
             s = _STORE.get(b.get("result_id"))
             if s and s["tool"] == "get_plan":
@@ -269,8 +271,22 @@ def _loop_claude_code(messages, used):
     return None, usage
 
 
-def _plan_answer(used):
-    """An answer built from the data alone: what's next and who owns it."""
+def _named_record(message):
+    """The donor or business a message names, if any (two-word names first, Theatre read as Theater)."""
+    words = re.findall(r"[A-Z][\w'&-]+", re.sub(r"(?i)theatre", "Theater", message or ""))
+    for phrase in [f"{a} {b}" for a, b in zip(words, words[1:])] + [w for w in words if len(w) > 3]:
+        hit = next(iter(Q.relationships(q=phrase, limit=1)), None)
+        if hit:
+            return hit["id"]
+    return None
+
+
+def _plan_answer(used, message=""):
+    """An answer built from the data alone: the named record's plan, or what's next across the workspace."""
+    rid = _named_record(message)
+    if rid and Q.plan_for(rid):
+        p = Q.plan_for(rid)
+        return [{"type": "text", "markdown": f"Here's the plan for **{p['name']}**."}, {"type": "plan", "plan": p}]
     _, err = _run_tool("next_followups", {"limit": 5}, used)
     rid = used[-1] if used and not err else None
     names = {"CEO": "Clayton Gibson", "CRO": "Maya Torres", "CMO": "Jordan Lee", "CFO": "Priya Shah", "CTO": "Sam Rivera"}
@@ -289,7 +305,7 @@ def chat(message, history=(), context=None):
                             "markdown": "This needs a person right now. It has been flagged for the team, and the assistant won't respond to it."}], "usage": ZERO_USAGE}
     if not has_key() or over_budget():
         used = []
-        blocks = _resolve(_plan_answer(used), used)
+        blocks = _resolve(_plan_answer(used, message), used)
         return {"blocks": blocks, "usage": ZERO_USAGE, "speak": blocks[0]["markdown"]}
     env = start_run("assistant", {"kind": "chat", "id": "chat"})
     messages = [{"role": h["role"], "content": redact(h["text"])[:2000]} for h in list(history)[-8:] if h.get("role") in ("user", "assistant") and h.get("text")]
@@ -300,7 +316,7 @@ def chat(message, history=(), context=None):
         final, usage = (_loop_api if provider() == "api" else _loop_claude_code)(messages, used)
     except Exception:  # never show an error in the conversation; fall back to the plan below
         final, usage = None, dict(ZERO_USAGE)
-    blocks = _resolve(_parse_blocks(final) if final else _plan_answer(used), used)
+    blocks = _resolve(_parse_blocks(final) if final else _plan_answer(used, message), used)
     env["usage"] = usage
     env["outputs"] = {"blocks": [b["type"] for b in blocks], "tools": [_STORE.get(r, {}).get("tool") for r in used]}
     finish(env)

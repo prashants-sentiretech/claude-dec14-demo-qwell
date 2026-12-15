@@ -116,7 +116,11 @@ function cell(k, v, row) {
   if (k === "due" || k === "date" || k === "last_gift") return esc(day(v, { year: true }));
   if (k === "name" && (row.id || row.entity_id)) return `<a href="#" data-rec="${esc(row.id || row.entity_id)}"><b>${esc(v)}</b></a>`;
   if (typeof v === "number") return num(v, 2);
-  if (typeof v === "object") return esc(JSON.stringify(v).slice(0, 80));
+  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === "object" ? cell(k, x, row) : esc(x))).join("<br>") : "—";
+  // Never show raw data: a next action reads as a sentence, anything else as short label/value pairs.
+  if (typeof v === "object" && v.action) return `${esc(v.action)}${v.owner_role ? ` · ${esc(ROLE[v.owner_role] || v.owner_role)}` : ""}${v.due ? ` · by ${esc(day(v.due, { weekday: true }))}` : ""}`;
+  if (typeof v === "object") return Object.entries(v).filter(([kk, x]) => x != null && typeof x !== "object" && !/(^|_)id$/.test(kk)).slice(0, 3)
+    .map(([kk, x]) => `${esc(LABEL(kk))}: ${esc(x)}`).join(" · ") || "—";
   return esc(v);
 }
 

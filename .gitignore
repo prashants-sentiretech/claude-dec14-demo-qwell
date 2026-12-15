@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+data/*.db
+data/*.db-*
+exports/
+.env
+.DS_Store
+presentation/build/node_modules/
+.claude/skills/
+# The handoff bundle holds a third-party reference image; keep it out of the public repo.
+handoff/
+web/icons8/
+
+# Old slide export; the current deck is a Claude artifact.
+presentation/

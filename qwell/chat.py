@@ -317,10 +317,12 @@ def chat(message, history=(), context=None):
             blocks.append({"type": "plan", "plan": Q.plan_for(ent)})
     # About one record: the plan is the answer. One short line above it, nothing else around it.
     if any(b["type"] == "plan" for b in blocks):
-        lead = next((b for b in blocks if b["type"] == "text" and b.get("markdown")), None)
-        if lead:
-            lead["markdown"] = re.split(r"(?<=[.!?])\s+", lead["markdown"].strip())[0]
-        blocks = ([lead] if lead else []) + [b for b in blocks if b["type"] in ("draft", "plan", "crisis")]
+        p = next(b["plan"] for b in blocks if b["type"] == "plan")
+        todo = next((x for x in p["steps"] if not x["ok"]), None)
+        lead = {"type": "text", "markdown": f"Here's the plan for **{p['name']}**." + (f" Next up: {todo['label'].lower()}." if todo else " Every step is done.")}
+        if any(b["type"] == "draft" for b in blocks):
+            lead["markdown"] = "Drafted for your approval. Nothing is sent until you approve."
+        blocks = [lead] + [b for b in blocks if b["type"] in ("draft", "plan", "crisis")]
     for b in blocks:  # names, never titles: drop a role code the model added after a name
         if b["type"] == "text" and b.get("markdown"):
             b["markdown"] = re.sub(r"\s*\((CEO|CRO|CMO|CFO|CTO)\)", "", b["markdown"])
